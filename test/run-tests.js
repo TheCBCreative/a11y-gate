@@ -975,6 +975,30 @@ async function main() {
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 
+  // Regression: elements whose IDs are generated at runtime (carousel
+  // libraries, UUIDs) get a new selector on every page load, so a violation
+  // already found at load was reported again after opening each widget. A
+  // second matching element that only a widget reveals must still be
+  // reported.
+  {
+    const tmpDir = tmpDirWith({ 'random-ids.html': path.join(INTERACTIVE_FIXTURES, 'random-ids.html') });
+    const result = await run([
+      '--dir', tmpDir, '--fail-on', 'critical', '--no-mobile', '--no-reflow',
+      '--no-focus-check', '--no-keyboard-check', '--no-incomplete', '--no-progress',
+    ]);
+    const listLines = result.stdout.split('\n').filter((l) => / list — /.test(l));
+    const atLoad = listLines.filter((l) => l.includes('(desktop)')).length;
+    const revealed = listLines.filter((l) => l.includes('after opening summary "More slides"')).length;
+    const repeated = listLines.filter((l) => l.includes('after opening summary "About"')).length;
+    const counts = result.stdout.match(/^\s+\d+ element\(s\)/gm) || [];
+    check(
+      'a finding with a random ID is reported once, and a second one revealed by a widget is still caught',
+      atLoad === 1 && revealed === 1 && repeated === 0 && counts.every((line) => /\b1 element/.test(line)),
+      `expected one list finding at load and one after "More slides", each with 1 element\n${result.stdout}`
+    );
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+
   // Regression: standard keyboard patterns must not be flagged as unreachable —
   // an item inside a hidden (display:none) parent, roving-tabindex tabs, and
   // listbox options managed with aria-activedescendant.

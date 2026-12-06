@@ -1054,11 +1054,44 @@ async function discoverInteractiveTriggers(page, max) {
 
 // The axe pass after opening a trigger re-checks the whole page, so everything
 // already found at load (or after an earlier trigger) comes back again. `seen`
-// holds "rule|element" keys for what's already reported; only elements not in
-// it are kept, and they're added to it, so each finding is reported once per
-// viewport, under whatever revealed it.
+// counts how many elements with each "rule|selector" key have been reported;
+// only elements beyond that count are new, so each finding is reported once
+// per viewport, under whatever revealed it.
+//
+// Each trigger is audited on a fresh load of the page, and many sites generate
+// IDs at runtime (carousel libraries like Swiper, UUIDs, hashed class names),
+// so the same element can get a different selector on every load. Those
+// random-looking tokens are replaced with `*` before comparing. That can make
+// two genuinely different elements share a key (two carousels both become
+// `#swiper-wrapper-*`), which is why keys are counted rather than just marked
+// seen: a second matching element revealed by a trigger still gets reported.
+function stableSelector(selector) {
+  return selector
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '*')
+    .replace(/\b(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{6,}\b/gi, '*')
+    .replace(/\b\d{5,}\b/g, '*');
+}
+
 function axeNodeKey(ruleId, node) {
-  return `${ruleId}|${node.target.join(' ')}`;
+  return `${ruleId}|${stableSelector(node.target.join(' '))}`;
+}
+
+// Returns the nodes of one axe violation that `seen` hasn't accounted for yet,
+// and updates `seen` so they're accounted for next time.
+function takeRevealedNodes(ruleId, nodes, seen) {
+  const byKey = new Map();
+  for (const n of nodes) {
+    const key = axeNodeKey(ruleId, n);
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(n);
+  }
+  const revealed = [];
+  for (const [key, group] of byKey) {
+    const already = seen.get(key) || 0;
+    revealed.push(...group.slice(already));
+    seen.set(key, Math.max(already, group.length));
+  }
+  return revealed;
 }
 
 async function auditInteractionState(browser, target, viewport, config, axeSource, trigger, seen) {
@@ -1116,9 +1149,8 @@ async function auditInteractionState(browser, target, viewport, config, axeSourc
     const axeResults = await page.evaluate((opts) => window.axe.run(document, opts), axeOptions);
     const stateLabel = `${name} · after opening ${trigger.descriptor}`;
     for (const v of axeResults.violations) {
-      const revealed = v.nodes.filter((n) => !seen.has(axeNodeKey(v.id, n)));
+      const revealed = takeRevealedNodes(v.id, v.nodes, seen);
       if (revealed.length === 0) continue;
-      for (const n of revealed) seen.add(axeNodeKey(v.id, n));
       outcome.violations.push({
         id: v.id,
         impact: v.impact || 'unknown',
@@ -1249,8 +1281,8 @@ async function auditTargetAtViewport(browser, target, viewport, config, axeSourc
 
     if (config.checkInteractiveStates) {
       const triggers = await discoverInteractiveTriggers(page, config.interactiveStates.maxTriggers);
-      const seen = new Set();
-      for (const v of axeResults.violations) for (const n of v.nodes) seen.add(axeNodeKey(v.id, n));
+      const seen = new Map();
+      for (const v of axeResults.violations) takeRevealedNodes(v.id, v.nodes, seen);
       for (const trigger of triggers) {
         const stateOutcome = await auditInteractionState(browser, target, viewport, config, axeSource, trigger, seen);
         outcome.violations.push(...stateOutcome.violations);

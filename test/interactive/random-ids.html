@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Random IDs Fixture</title>
+</head>
+<body>
+  <main>
+    <h1>Lists whose IDs change on every page load</h1>
+
+    <!-- Broken at load: a <ul> whose child isn't an <li>. Its ID is random,
+         like the ones carousel libraries generate, so every fresh load of the
+         page gives it a different selector. -->
+    <ul class="slides"><div>Slide one</div></ul>
+
+    <!-- A second, identical broken list that only becomes visible once this
+         is opened. It must still be reported, even though its selector
+         normalizes to the same thing as the list above. -->
+    <details>
+      <summary>More slides</summary>
+      <ul class="slides"><div>Slide two</div></ul>
+    </details>
+
+    <!-- Opening this reveals nothing new, so it must report nothing. -->
+    <details>
+      <summary>About</summary>
+      <p>Nothing broken in here.</p>
+    </details>
+  </main>
+  <script>
+    document.querySelectorAll('.slides').forEach(function (list) {
+      var hex = '';
+      for (var i = 0; i < 16; i++) hex += Math.floor(Math.random() * 16).toString(16);
+      list.id = 'slides-' + hex;
+    });
+  </script>
+</body>
+</html>
